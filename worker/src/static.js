@@ -1,6 +1,8 @@
 // Static pages bundled into the Worker (no separate asset upload).
 import indexHtml from '../public/index.html';
 import privacyHtml from '../public/privacy.html';
+// Privacy policy of 4D's Mizan Al-Amal app, hosted here because Play needs a public URL.
+import mizanPrivacyHtml from '../public/mizan-privacy.html';
 import termsHtml from '../public/terms.html';
 import deleteHtml from '../public/delete-account.html';
 import notFoundHtml from '../public/404.html';
@@ -22,6 +24,8 @@ const FILES = {
   '/index.html': [indexHtml, HTML, PAGE_CACHE],
   '/privacy': [privacyHtml, HTML, PAGE_CACHE],
   '/privacy.html': [privacyHtml, HTML, PAGE_CACHE],
+  '/mizan-privacy': [mizanPrivacyHtml, HTML, PAGE_CACHE],
+  '/mizan-privacy.html': [mizanPrivacyHtml, HTML, PAGE_CACHE],
   '/terms': [termsHtml, HTML, PAGE_CACHE],
   '/terms.html': [termsHtml, HTML, PAGE_CACHE],
   '/delete-account': [deleteHtml, HTML, PAGE_CACHE],

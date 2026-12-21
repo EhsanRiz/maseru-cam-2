@@ -157,3 +157,17 @@ console.log('AUTH E2E OK');
   assert.equal(icr.status, 'abandoned'); assert.deepEqual(icr.flags, ['missed_dest_post']);
   console.log('PARKED E2E OK');
 }
+
+// Static pages: Tsela's own policy, and the one for 4D's Mizan Al-Amal app that Play links to.
+{
+  for (const [path, says] of [['/privacy', 'Tsela'], ['/mizan-privacy', 'Mizan Al-Amal'], ['/mizan-privacy.html', 'Mizan Al-Amal']]) {
+    const r = await fetch(BASE + path);
+    assert.equal(r.status, 200, path);
+    assert.match(r.headers.get('content-type'), /text\/html/, path);
+    const html = await r.text();
+    assert.ok(html.includes(says), `${path} should mention ${says}`);
+  }
+  const mizan = await (await fetch(BASE + '/mizan-privacy')).text();
+  assert.ok(mizan.includes('info@4dcs.co.za') && !mizan.includes('SUPPORT_EMAIL'), 'Mizan policy has a real contact address');
+  console.log('PAGES E2E OK');
+}
