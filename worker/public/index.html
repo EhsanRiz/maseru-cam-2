@@ -130,6 +130,10 @@
     .banner { border-left: 5px solid var(--lime); }
     .notice { border-left: 5px solid var(--blue); font-weight: 600; }
     .notice.warn { border-left-color: #e8a400; background: rgba(232,164,0,.10); }
+    .gps-warn { margin: 10px 0 0; padding: 10px 12px; border-left: 5px solid #e8a400; background: rgba(232,164,0,.12); border-radius: 8px; font-size: .92rem; }
+    .gps-warn b { display: block; margin-bottom: 3px; }
+    .gps-warn a { font-weight: 600; }
+    .gps-warn button { margin-top: 8px; padding: 6px 14px; width: auto; font-size: .9rem; }
     .notice small { display: block; font-weight: 400; color: var(--muted); margin-top: 4px; }
     .ad-acts { display: flex; gap: 6px; margin-top: 6px; }
     .ad-acts button { width: auto; padding: 5px 10px; font-size: .78rem; border-radius: 8px; }
@@ -346,6 +350,7 @@
     <section class="card hidden" id="tracker">
       <div class="status"><span class="dot" id="dot"></span><span id="status-text">Not tracking</span></div>
       <p class="muted" id="status-sub" style="margin:6px 0 0">Tap Start when you join the queue.</p>
+      <div class="gps-warn hidden" id="gps-warn" role="alert"><b id="gw-title"></b><span id="gw-body"></span><br><button id="gw-close" type="button">OK</button></div>
       <div class="seg" id="mode-seg" role="group" aria-label="How are you crossing?">
         <button data-mode="vehicle" class="on">By vehicle</button>
         <button data-mode="pedestrian">On foot</button>
@@ -1147,6 +1152,7 @@
   function onFix(pos) {
     const { latitude: lat, longitude: lng, accuracy, speed } = pos.coords;
     const t = pos.timestamp || Date.now();
+    lastFixAt = Date.now();
     if (accuracy <= 150) {
       if (trip || inArea(lat, lng)) addTrailPoint(lat, lng, t);
       updateHeading(lat, lng, accuracy, pos.coords.heading, speed);
@@ -1274,7 +1280,36 @@
   }
   // While standing still in a long queue the phone may not report new fixes;
   // resend the last one each minute so the trip is not mistaken for finished.
+  // ---- Warn when the phone paused location tracking ----
+  // Phones pause apps and web pages in the background (screen locked, another
+  // app opened, battery saver). Then no points arrive, Tsela never sees the far
+  // side, and the crossing is not counted. Detect the gap and say how to fix it.
+  let lastFixAt = 0, lastTickAt = 0, hiddenAt = 0;
+  const ANDROID = /Android/i.test(navigator.userAgent);
+  function showGpsWarn(minutes) {
+    const lost = minutes >= 30 ? ' This crossing may not be counted.' : ' Part of your crossing was missed.';
+    $('gw-title').textContent = `Tsela lost your location for ${minutes} min`;
+    if (NATIVE) {
+      $('gw-body').textContent = 'Your phone paused Tsela in the background.' + lost +
+        ' To stop this: open Settings, then Apps, then Tsela, then Battery, and choose Unrestricted. Also turn off Battery saver while you cross.';
+    } else {
+      $('gw-body').innerHTML = 'Your browser stops sharing location when this page is in the background or the screen locks.' + lost +
+        ' Keep Tsela open with the screen on until you are through.' +
+        (ANDROID ? ' Or install the <a href="https://play.google.com/store/apps/details?id=za.co.fourdcs.tsela">Tsela app</a>, which keeps measuring with the screen off.' : '');
+    }
+    $('gps-warn').classList.remove('hidden');
+  }
+  const hideGpsWarn = () => $('gps-warn').classList.add('hidden');
+  $('gw-close').onclick = hideGpsWarn;
+  function checkPaused() {
+    if (!tracking) return;
+    const now = Date.now(), lastSeen = Math.max(lastFixAt, lastTickAt);
+    // Timers run every 20 s; a gap of 2+ minutes means the phone froze Tsela.
+    if (lastTickAt && now - lastSeen > 120000) showGpsWarn(Math.round((now - lastSeen) / 60000));
+    lastTickAt = now;
+  }
   function heartbeat() {
+    checkPaused();
     if (trip && lastFix && Date.now() - lastFix.at > 60000 && inArea(lastFix.lat, lastFix.lng)) {
       queue.push({ lat: lastFix.lat, lng: lastFix.lng, t: Date.now(), acc: lastFix.acc, spd: 0 });
       lastFix.at = Date.now(); saveState();
@@ -1284,7 +1319,7 @@
   async function start() {
     if (!NATIVE && !('geolocation' in navigator)) return toast('This browser has no location support.');
     if (!ZONES) return toast('Still loading the border map. Try again in a moment.');
-    tracking = true;
+    tracking = true; hideGpsWarn(); lastFixAt = 0; lastTickAt = Date.now();
     $('btn-start').classList.add('hidden'); $('btn-stop').classList.remove('hidden');
     setStatus('wait', 'Looking for GPS…', '');
     if (NATIVE) {
@@ -1293,6 +1328,7 @@
     } else {
       watchId = navigator.geolocation.watchPosition(onFix, onError, { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 });
       keepAwake();
+      toast('Keep Tsela open with the screen on until you are through the border.');
     }
     flushTimer = setInterval(heartbeat, 20000); tickTimer = setInterval(renderStats, 1000);
     store.set('mb_tracking', true);
@@ -1301,7 +1337,7 @@
     tracking = false;
     if (watchId != null) navigator.geolocation.clearWatch(watchId);
     if (bgWatcherId != null) { try { await plugin('BackgroundGeolocation').removeWatcher({ id: bgWatcherId }); } catch {} bgWatcherId = null; }
-    clearInterval(flushTimer); clearInterval(tickTimer); watchId = null; lastFix = null; lastSent = null;
+    clearInterval(flushTimer); clearInterval(tickTimer); watchId = null; lastFix = null; lastSent = null; hideGpsWarn();
     try { if (wakeLock) await wakeLock.release(); } catch {}
     wakeLock = null; store.set('mb_tracking', false);
     $('btn-start').classList.remove('hidden'); $('btn-stop').classList.add('hidden');
@@ -1310,8 +1346,15 @@
     lastZone = null; setStatus('', 'Not tracking', 'Tap Start when you join the queue.'); renderStats();
   }
   document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); return; }
     if (document.visibilityState === 'visible') {
-      if (tracking) { keepAwake(); flush(); }
+      if (tracking) {
+        checkPaused();
+        // In a browser, no location arrives while the page is hidden.
+        const away = Date.now() - hiddenAt;
+        if (!NATIVE && hiddenAt && away > 120000 && lastFixAt < hiddenAt + 30000) showGpsWarn(Math.round(away / 60000));
+        hiddenAt = 0; keepAwake(); flush();
+      }
       loadEstimates();
     }
   });
